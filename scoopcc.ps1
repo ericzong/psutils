@@ -3,7 +3,7 @@
 .SYNOPSIS
 Scoop cache clear tool.
 .DESCRIPTION
-Clear scoop caches without lastest version.
+Keep every file for the most recently downloaded version of each app.
 .PARAMETER CleanPersist
 If specified, also remove orphan directories in the persist folder
 (i.e. apps that are no longer installed).
@@ -34,40 +34,40 @@ foreach($ext in $tempExtList)
     Remove-Item (Join-Path $cacheDir "*$ext") -Force
 }
 
-$hasChange=$false
-foreach($file in dir $cacheDir -File)
+# Scoop names files app#version#download. One version may have several
+# downloads (for example, 32-bit and 64-bit installers).
+$entries = foreach($file in Get-ChildItem -LiteralPath $cacheDir -File)
 {
-    # skip temp files(deleted failed)
     if($tempExtList -contains $file.Extension) {
-        Write-Warning "Temp file[$txt] deleted failed."
+        Write-Warning "Could not delete temporary file [$($file.Name)]."
         continue
     }
 
-    $currentAppArray=$file.BaseName.Split("#")
-    $currentAppName=$currentAppArray[0]
-    $currentAppVer=$currentAppArray[1]
-    if($currentAppName -eq $preAppName) {
-        $preDate = $preApp.lastWriteTime
-        $currentDate = $file.lastWriteTime
-        if($preDate -lt $currentDate)
-        {
-            Remove-Item $preApp.FullName -Force
-            Write-Host "[old version] $preAppName@$preAppVer deleted"
+    $parts = $file.Name -split '#', 3
+    if($parts.Count -ne 3 -or !$parts[0] -or !$parts[1] -or !$parts[2]) {
+        continue
+    }
 
-            $preAppVer=$currentAppVer
-            $preApp=$file
+    [pscustomobject]@{
+        App = $parts[0]
+        Version = $parts[1]
+        File = $file
+    }
+}
+
+$hasChange=$false
+foreach($app in ($entries | Group-Object -Property App))
+{
+    $newest = $app.Group |
+        Sort-Object { $_.File.LastWriteTimeUtc } -Descending |
+        Select-Object -First 1
+    foreach($entry in $app.Group) {
+        if($entry.Version -eq $newest.Version) {
+            continue
         }
-        else
-        {
-            Remove-Item $file.FullName -Force
-            Write-Host "[old version] $currentAppName@$currentAppVer deleted"
-        }
-        
+        Remove-Item -LiteralPath $entry.File.FullName -Force
+        Write-Host "[old version] $($entry.App)@$($entry.Version) deleted"
         $hasChange=$true
-    } else {
-        $preApp = $file
-        $preAppName = $currentAppName
-        $preAppVer = $currentAppVer
     }
 }
 
